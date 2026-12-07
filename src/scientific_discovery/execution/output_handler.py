@@ -25,13 +25,11 @@ class OutputHandler:
         execution_time_ms: int,
         timed_out: bool = False,
         output_limit_reached: bool = False,
+        execution_id: str = "",
+        started_at=None,
+        completed_at=None,
     ) -> ExecutionResponse:
-        """
-        Create a structured execution response.
-
-        Determines whether execution succeeded, failed,
-        exceeded its time limit, or exceeded its output limit.
-        """
+        """Create a structured execution response."""
 
         stdout_text = self.decode_output(stdout)
         stderr_text = self.decode_output(stderr)
@@ -51,10 +49,13 @@ class OutputHandler:
             status = "error"
 
         return ExecutionResponse(
+            execution_id=execution_id,
             status=status,
             stdout=stdout_text,
             stderr=stderr_text,
             exit_code=exit_code,
             execution_time_ms=max(0, execution_time_ms),
+            started_at=started_at,
+            completed_at=completed_at,
             truncated_output=output_limit_reached,
         )

@@ -3,13 +3,15 @@
 Docker-based Code Execution Engine.
 
 Executes validated Python code inside a restricted
-Docker container and returns structured results.
+Docker container and returns structured experiment results.
 """
 
 import subprocess
 import threading
 import time
 import uuid
+
+from datetime import datetime, timezone
 
 from .config import (
     DOCKER_IMAGE,
@@ -60,10 +62,18 @@ class CodeExecutor:
     def execute(
         self, request: ExecutionRequest
     ) -> ExecutionResponse:
-        """Execute validated Python code and return its result."""
+        """Execute validated Python code and return structured results."""
 
-        container_name = f"scientific-exec-{uuid.uuid4().hex[:12]}"
+        # Generate a unique ID for every execution.
+        execution_id = str(uuid.uuid4())
+
+        container_name = (
+            f"scientific-exec-{execution_id[:12]}"
+        )
+
+        # Record execution start time.
         started_at = time.perf_counter()
+        started_timestamp = datetime.now(timezone.utc)
 
         command = [
             "docker", "run",
@@ -101,15 +111,33 @@ class CodeExecutor:
             )
 
         except FileNotFoundError:
+            completed_timestamp = datetime.now(timezone.utc)
+
             return ExecutionResponse(
+                execution_id=execution_id,
                 status="error",
                 stderr="Docker CLI was not found on this system.",
+                execution_time_ms=max(
+                    0,
+                    int((time.perf_counter() - started_at) * 1000),
+                ),
+                started_at=started_timestamp,
+                completed_at=completed_timestamp,
             )
 
         except OSError as exc:
+            completed_timestamp = datetime.now(timezone.utc)
+
             return ExecutionResponse(
+                execution_id=execution_id,
                 status="error",
                 stderr=f"Could not start Docker: {exc}",
+                execution_time_ms=max(
+                    0,
+                    int((time.perf_counter() - started_at) * 1000),
+                ),
+                started_at=started_timestamp,
+                completed_at=completed_timestamp,
             )
 
         buffers = {
@@ -206,11 +234,14 @@ class CodeExecutor:
 
             self._remove_container(container_name)
 
+        # Record completion timestamp and execution duration.
+        completed_timestamp = datetime.now(timezone.utc)
+
         execution_time_ms = int(
             (time.perf_counter() - started_at) * 1000
         )
 
-        # Delegate output processing to OutputHandler.
+        # Return structured experiment execution result.
         return self.output_handler.build_response(
             stdout=bytes(buffers["stdout"]),
             stderr=bytes(buffers["stderr"]),
@@ -218,4 +249,7 @@ class CodeExecutor:
             execution_time_ms=execution_time_ms,
             timed_out=execution_timed_out,
             output_limit_reached=output_limit_reached.is_set(),
+            execution_id=execution_id,
+            started_at=started_timestamp,
+            completed_at=completed_timestamp,
         )

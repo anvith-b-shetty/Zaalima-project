@@ -3,9 +3,10 @@
 Data models for the Code Execution Engine.
 
 Defines the request received from the AI agent
-and the response returned by the executor.
+and the structured response returned by the executor.
 """
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -49,6 +50,11 @@ class ExecutionRequest(BaseModel):
 class ExecutionResponse(BaseModel):
     """Structured result returned by the executor."""
 
+    execution_id: str = Field(
+        default="",
+        description="Unique identifier for this execution",
+    )
+
     status: Literal["success", "error", "timeout"]
 
     stdout: str = ""
@@ -58,5 +64,9 @@ class ExecutionResponse(BaseModel):
     exit_code: int | None = None
 
     execution_time_ms: int = Field(default=0, ge=0)
+
+    started_at: datetime | None = None
+
+    completed_at: datetime | None = None
 
     truncated_output: bool = False
