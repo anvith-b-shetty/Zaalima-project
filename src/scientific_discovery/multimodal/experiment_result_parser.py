@@ -1,5 +1,6 @@
 import csv
 import json
+import math
 from pathlib import Path
 
 
@@ -24,44 +25,72 @@ def parse_experiment_results(csv_path, output_path=None):
 
     records = []
 
-    with csv_path.open("r", encoding="utf-8-sig", newline="") as file:
-        reader = csv.DictReader(file)
+    try:
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as file:
+            reader = csv.DictReader(file)
 
-        if reader.fieldnames is None:
-            raise ValueError("CSV is empty or has no header row.")
+            if reader.fieldnames is None:
+                raise ValueError("CSV is empty or has no header row.")
 
-        missing_columns = [
-            column for column in REQUIRED_COLUMNS
-            if column not in reader.fieldnames
-        ]
-
-        if missing_columns:
-            raise ValueError(
-                f"Missing required columns: {', '.join(missing_columns)}"
-            )
-
-        for row_number, row in enumerate(reader, start=2):
-            try:
-                sample_id = row["sample_id"].strip()
-
-                if not sample_id:
-                    raise ValueError("sample_id is empty")
-
-                record = {
-                    "sample_id": sample_id,
-                    "temperature_c": float(row["temperature_c"]),
-                    "pH": float(row["pH"]),
-                    "enzyme_activity_u_ml": float(
-                        row["enzyme_activity_u_ml"]
-                    ),
-                }
-
-                records.append(record)
-
-            except (AttributeError, TypeError, ValueError) as error:
+            duplicate_columns = sorted({
+                column for column in reader.fieldnames
+                if reader.fieldnames.count(column) > 1
+            })
+            if duplicate_columns:
                 raise ValueError(
-                    f"Invalid data on CSV row {row_number}: {error}"
-                ) from error
+                    "Duplicate CSV columns: "
+                    + ", ".join(duplicate_columns)
+                )
+
+            missing_columns = [
+                column for column in REQUIRED_COLUMNS
+                if column not in reader.fieldnames
+            ]
+
+            if missing_columns:
+                raise ValueError(
+                    f"Missing required columns: {', '.join(missing_columns)}"
+                )
+
+            for row_number, row in enumerate(reader, start=2):
+                try:
+                    if None in row:
+                        raise ValueError("row has extra fields")
+
+                    sample_id_value = row.get("sample_id")
+                    if sample_id_value is None or not str(sample_id_value).strip():
+                        raise ValueError("sample_id is missing")
+                    sample_id = str(sample_id_value).strip()
+
+                    record = {}
+                    for field in (
+                        "temperature_c",
+                        "pH",
+                        "enzyme_activity_u_ml",
+                    ):
+                        value = row.get(field)
+                        if value is None or not str(value).strip():
+                            raise ValueError(f"{field} is missing")
+
+                        numeric_value = float(value)
+                        if not math.isfinite(numeric_value):
+                            raise ValueError(
+                                f"{field} must be a finite number"
+                            )
+                        record[field] = numeric_value
+
+                    record = {
+                        "sample_id": sample_id,
+                        **record,
+                    }
+                    records.append(record)
+
+                except (AttributeError, TypeError, ValueError) as error:
+                    raise ValueError(
+                        f"Invalid data on CSV row {row_number}: {error}"
+                    ) from error
+    except csv.Error as error:
+        raise ValueError(f"Malformed CSV: {error}") from error
 
     result = {
         "source_file": csv_path.name,

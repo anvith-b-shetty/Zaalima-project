@@ -12,6 +12,9 @@ def extract_pdf_text(pdf_path):
     if not pdf_path.exists():
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
 
+    if not pdf_path.is_file():
+        raise ValueError("The provided PDF path is not a file.")
+
     if pdf_path.suffix.lower() != ".pdf":
         raise ValueError("Please provide a PDF file.")
 
@@ -22,20 +25,23 @@ def extract_pdf_text(pdf_path):
         "pages": []
     }
 
-    with pymupdf.open(pdf_path) as document:
+    try:
+        with pymupdf.open(pdf_path) as document:
 
-        extracted_data["metadata"] = document.metadata
-        extracted_data["total_pages"] = len(document)
+            extracted_data["metadata"] = document.metadata
+            extracted_data["total_pages"] = len(document)
 
-        for page_number, page in enumerate(document, start=1):
+            for page_number, page in enumerate(document, start=1):
 
-            page_text = page.get_text("text").strip()
+                page_text = page.get_text("text").strip()
 
-            extracted_data["pages"].append({
-                "page_number": page_number,
-                "text": page_text,
-                "is_empty": not bool(page_text)
-            })
+                extracted_data["pages"].append({
+                    "page_number": page_number,
+                    "text": page_text,
+                    "is_empty": not bool(page_text)
+                })
+    except (pymupdf.FileDataError, pymupdf.EmptyFileError) as error:
+        raise ValueError(f"Invalid PDF file: {pdf_path}") from error
 
     output_path = pdf_path.with_name(
         pdf_path.stem + "_extracted.json"

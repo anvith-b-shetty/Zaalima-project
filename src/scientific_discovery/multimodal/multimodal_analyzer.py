@@ -2,6 +2,56 @@ import json
 from pathlib import Path
 
 
+def load_extraction_json(path, data_type):
+    """Load and validate the required top-level extraction fields."""
+
+    try:
+        with path.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"Malformed {data_type} JSON: {path}"
+        ) from error
+
+    if not isinstance(data, dict):
+        raise ValueError(f"{data_type} JSON must contain an object.")
+
+    required_fields = ["filename", "total_pages", "pages"]
+    if data_type == "figure":
+        required_fields.append("total_images")
+    else:
+        required_fields.append("total_tables")
+
+    missing_fields = [
+        field for field in required_fields
+        if field not in data
+    ]
+    if missing_fields:
+        raise ValueError(
+            f"{data_type.capitalize()} JSON is missing required fields: "
+            f"{', '.join(missing_fields)}."
+        )
+
+    if not isinstance(data["filename"], str):
+        raise ValueError(f"{data_type.capitalize()} JSON has an invalid filename.")
+
+    if (
+        isinstance(data["total_pages"], bool)
+        or not isinstance(data["total_pages"], int)
+        or data["total_pages"] < 0
+    ):
+        raise ValueError(
+            f"{data_type.capitalize()} JSON has an invalid total_pages value."
+        )
+
+    if not isinstance(data["pages"], list):
+        raise ValueError(
+            f"{data_type.capitalize()} JSON 'pages' must be a list."
+        )
+
+    return data
+
+
 def analyze_multimodal_data(figure_json_path, table_json_path, output_path=None):
     """
     Combine figure and table extraction results page by page.
@@ -16,11 +66,8 @@ def analyze_multimodal_data(figure_json_path, table_json_path, output_path=None)
     if not table_path.is_file():
         raise FileNotFoundError(f"Table JSON not found: {table_path}")
 
-    with figure_path.open("r", encoding="utf-8") as file:
-        figure_data = json.load(file)
-
-    with table_path.open("r", encoding="utf-8") as file:
-        table_data = json.load(file)
+    figure_data = load_extraction_json(figure_path, "figure")
+    table_data = load_extraction_json(table_path, "table")
 
     if figure_data["filename"] != table_data["filename"]:
         raise ValueError("Both extraction files must belong to the same PDF.")

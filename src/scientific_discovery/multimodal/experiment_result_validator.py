@@ -1,3 +1,6 @@
+import math
+
+
 REQUIRED_FIELDS = [
     "sample_id",
     "temperature_c",
@@ -10,6 +13,13 @@ def validate_experiment_results(result):
     """Validate parsed experiment records and return issues found."""
 
     issues = []
+    if not isinstance(result, dict):
+        return {
+            "valid": False,
+            "record_count": 0,
+            "issues": ["Experiment result must be an object."],
+        }
+
     records = result.get("records")
 
     if not isinstance(records, list):
@@ -44,10 +54,10 @@ def validate_experiment_results(result):
 
         if not isinstance(sample_id, str) or not sample_id.strip():
             issues.append(f"Record {index} has an empty or invalid sample_id.")
-        elif sample_id in seen_sample_ids:
-            issues.append(f"Duplicate sample_id: {sample_id}.")
+        elif sample_id.strip() in seen_sample_ids:
+            issues.append(f"Duplicate sample_id: {sample_id.strip()}.")
         else:
-            seen_sample_ids.add(sample_id)
+            seen_sample_ids.add(sample_id.strip())
 
         numeric_fields = [
             "temperature_c",
@@ -63,6 +73,11 @@ def validate_experiment_results(result):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 issues.append(
                     f"Record {index}: '{field}' must be numeric."
+                )
+                numeric_values_valid = False
+            elif not math.isfinite(value):
+                issues.append(
+                    f"Record {index}: '{field}' must be a finite number."
                 )
                 numeric_values_valid = False
 

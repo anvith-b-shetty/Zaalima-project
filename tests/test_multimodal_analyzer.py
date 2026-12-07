@@ -1,4 +1,4 @@
-﻿import json
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -96,6 +96,114 @@ class MultimodalAnalyzerTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 analyze_multimodal_data(figure_path, table_path)
+
+    def test_rejects_malformed_json(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            figure_path = temp / "figures.json"
+            table_path = temp / "tables.json"
+            figure_path.write_text("{not-json", encoding="utf-8")
+            table_path.write_text("{}", encoding="utf-8")
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "Malformed figure JSON",
+            ):
+                analyze_multimodal_data(figure_path, table_path)
+
+    def test_rejects_missing_required_fields(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            figure_path = temp / "figures.json"
+            table_path = temp / "tables.json"
+
+            figure_path.write_text(
+                json.dumps({"filename": "paper.pdf"}),
+                encoding="utf-8",
+            )
+            table_path.write_text(
+                json.dumps({
+                    "filename": "paper.pdf",
+                    "total_pages": 1,
+                    "total_tables": 0,
+                    "pages": [],
+                }),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "missing required fields",
+            ):
+                analyze_multimodal_data(figure_path, table_path)
+
+    def test_rejects_page_count_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            figure_path = temp / "figures.json"
+            table_path = temp / "tables.json"
+
+            figure_path.write_text(
+                json.dumps({
+                    "filename": "paper.pdf",
+                    "total_pages": 2,
+                    "total_images": 0,
+                    "pages": [],
+                }),
+                encoding="utf-8",
+            )
+            table_path.write_text(
+                json.dumps({
+                    "filename": "paper.pdf",
+                    "total_pages": 1,
+                    "total_tables": 0,
+                    "pages": [],
+                }),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "Page counts do not match",
+            ):
+                analyze_multimodal_data(figure_path, table_path)
+
+    def test_missing_page_entries_default_to_empty(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            figure_path = temp / "figures.json"
+            table_path = temp / "tables.json"
+            output_path = temp / "combined.json"
+
+            figure_path.write_text(
+                json.dumps({
+                    "filename": "paper.pdf",
+                    "total_pages": 2,
+                    "total_images": 0,
+                    "pages": [],
+                }),
+                encoding="utf-8",
+            )
+            table_path.write_text(
+                json.dumps({
+                    "filename": "paper.pdf",
+                    "total_pages": 2,
+                    "total_tables": 0,
+                    "pages": [],
+                }),
+                encoding="utf-8",
+            )
+
+            result = analyze_multimodal_data(
+                figure_path,
+                table_path,
+                output_path,
+            )
+
+            self.assertEqual(len(result["pages"]), 2)
+            self.assertEqual(result["pages"][0]["image_count"], 0)
+            self.assertEqual(result["pages"][1]["tables"], [])
+            self.assertTrue(output_path.is_file())
 
 
 if __name__ == "__main__":

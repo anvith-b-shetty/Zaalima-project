@@ -54,7 +54,16 @@ def extract_tables(pdf_path, output_path=None):
             f"PDF not found: {pdf_path}"
         )
 
-    document = pymupdf.open(pdf_path)
+    if not pdf_path.is_file():
+        raise ValueError("The provided PDF path is not a file.")
+
+    if pdf_path.suffix.lower() != ".pdf":
+        raise ValueError("Please provide a PDF file.")
+
+    try:
+        document = pymupdf.open(pdf_path)
+    except (pymupdf.FileDataError, pymupdf.EmptyFileError) as error:
+        raise ValueError(f"Invalid PDF file: {pdf_path}") from error
 
     result = {
         "filename": pdf_path.name,

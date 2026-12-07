@@ -48,74 +48,73 @@ def extract_pdf_images(pdf_path, output_dir=None):
         "pages": []
     }
 
-    with pymupdf.open(pdf_path) as document:
+    try:
+        with pymupdf.open(pdf_path) as document:
 
-        extracted_data["metadata"] = document.metadata
-        extracted_data["total_pages"] = len(document)
+            extracted_data["metadata"] = document.metadata
+            extracted_data["total_pages"] = len(document)
 
-        for page_number, page in enumerate(document, start=1):
+            for page_number, page in enumerate(document, start=1):
 
-            page_images = []
-            seen_xrefs = set()
+                page_images = []
+                seen_xrefs = set()
 
-            # Get embedded images from the page
-            images = page.get_images(full=True)
+                images = page.get_images(full=True)
 
-            for image_number, image in enumerate(images, start=1):
+                for image_number, image in enumerate(images, start=1):
 
-                xref = image[0]
+                    xref = image[0]
 
-                # Skip duplicate references on the same page
-                if xref in seen_xrefs:
-                    continue
+                    if xref in seen_xrefs:
+                        continue
 
-                seen_xrefs.add(xref)
+                    seen_xrefs.add(xref)
 
-                try:
-                    image_info = document.extract_image(xref)
+                    try:
+                        image_info = document.extract_image(xref)
 
-                    image_bytes = image_info["image"]
-                    image_extension = image_info.get("ext", "bin")
+                        image_bytes = image_info["image"]
+                        image_extension = image_info.get("ext", "bin")
 
-                    image_filename = (
-                        f"page_{page_number:03d}_"
-                        f"image_{image_number:03d}."
-                        f"{image_extension}"
-                    )
+                        image_filename = (
+                            f"page_{page_number:03d}_"
+                            f"image_{image_number:03d}."
+                            f"{image_extension}"
+                        )
 
-                    image_path = output_dir / image_filename
+                        image_path = output_dir / image_filename
+                        image_path.write_bytes(image_bytes)
 
-                    # Save extracted image
-                    image_path.write_bytes(image_bytes)
+                        image_record = {
+                            "image_number": image_number,
+                            "xref": xref,
+                            "filename": image_filename,
+                            "format": image_extension,
+                            "width": image_info.get("width"),
+                            "height": image_info.get("height"),
+                            "size_bytes": len(image_bytes)
+                        }
 
-                    image_record = {
-                        "image_number": image_number,
-                        "xref": xref,
-                        "filename": image_filename,
-                        "format": image_extension,
-                        "width": image_info.get("width"),
-                        "height": image_info.get("height"),
-                        "size_bytes": len(image_bytes)
-                    }
+                        page_images.append(image_record)
 
-                    page_images.append(image_record)
+                    except (KeyError, OSError, ValueError) as error:
+                        page_images.append({
+                            "image_number": image_number,
+                            "xref": xref,
+                            "error": str(error)
+                        })
 
-                except Exception as error:
-                    page_images.append({
-                        "image_number": image_number,
-                        "xref": xref,
-                        "error": str(error)
-                    })
-
-            extracted_data["pages"].append({
-                "page_number": page_number,
-                "image_count": sum(
-                    1 for item in page_images
-                    if "filename" in item
-                ),
-                "images": page_images,
-                "is_empty": len(page_images) == 0
-            })
+                extracted_data["pages"].append({
+                    "page_number": page_number,
+                    "image_count": sum(
+                        1 for item in page_images
+                        if "filename" in item
+                    ),
+                    "images": page_images,
+                    "is_empty": len(page_images) == 0
+                })
+    except (pymupdf.FileDataError, pymupdf.EmptyFileError) as error:
+        raise ValueError(f"Invalid PDF file: {pdf_path}") from error
 
     extracted_data["total_images"] = sum(
         page["image_count"]
