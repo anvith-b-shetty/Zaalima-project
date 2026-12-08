@@ -50,6 +50,8 @@ def extract_pdf_images(pdf_path, output_dir=None):
 
     try:
         with pymupdf.open(pdf_path) as document:
+            if document.needs_pass:
+                raise ValueError(f"Encrypted PDF is not supported: {pdf_path}")
 
             extracted_data["metadata"] = document.metadata
             extracted_data["total_pages"] = len(document)
@@ -75,6 +77,7 @@ def extract_pdf_images(pdf_path, output_dir=None):
 
                         image_bytes = image_info["image"]
                         image_extension = image_info.get("ext", "bin")
+                        image_number = len(page_images) + 1
 
                         image_filename = (
                             f"page_{page_number:03d}_"
@@ -84,22 +87,31 @@ def extract_pdf_images(pdf_path, output_dir=None):
 
                         image_path = output_dir / image_filename
                         image_path.write_bytes(image_bytes)
+                        image_rects = page.get_image_rects(xref)
 
                         image_record = {
+                            "page_number": page_number,
                             "image_number": image_number,
                             "xref": xref,
                             "filename": image_filename,
+                            "path": str(image_path),
                             "format": image_extension,
                             "width": image_info.get("width"),
                             "height": image_info.get("height"),
-                            "size_bytes": len(image_bytes)
+                            "size_bytes": len(image_bytes),
+                            "placement_count": len(image_rects),
+                            "bounding_boxes": [
+                                [float(coordinate) for coordinate in rect]
+                                for rect in image_rects
+                            ],
                         }
 
                         page_images.append(image_record)
 
-                    except (KeyError, OSError, ValueError) as error:
+                    except (KeyError, OSError, RuntimeError, ValueError) as error:
                         page_images.append({
-                            "image_number": image_number,
+                            "page_number": page_number,
+                            "image_number": len(page_images) + 1,
                             "xref": xref,
                             "error": str(error)
                         })

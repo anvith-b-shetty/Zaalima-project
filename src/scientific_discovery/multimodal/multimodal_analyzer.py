@@ -19,7 +19,7 @@ def load_extraction_json(path, data_type):
     required_fields = ["filename", "total_pages", "pages"]
     if data_type == "figure":
         required_fields.append("total_images")
-    else:
+    elif data_type == "table":
         required_fields.append("total_tables")
 
     missing_fields = [
@@ -49,16 +49,89 @@ def load_extraction_json(path, data_type):
             f"{data_type.capitalize()} JSON 'pages' must be a list."
         )
 
+    for page in data["pages"]:
+        if not isinstance(page, dict):
+            raise ValueError(
+                f"{data_type.capitalize()} JSON page entries must be objects."
+            )
+        page_number = page.get("page_number")
+        if (
+            isinstance(page_number, bool)
+            or not isinstance(page_number, int)
+            or not 1 <= page_number <= data["total_pages"]
+        ):
+            raise ValueError(
+                f"{data_type.capitalize()} JSON has an invalid page_number."
+            )
+        if data_type == "text" and "text" in page:
+            if not isinstance(page["text"], str):
+                raise ValueError(
+                    "Text JSON page text must be a string."
+                )
+        collection_field = {
+            "figure": "images",
+            "table": "tables",
+        }.get(data_type)
+        if collection_field is not None and collection_field in page:
+            if not isinstance(page[collection_field], list):
+                raise ValueError(
+                    f"{data_type.capitalize()} JSON page "
+                    f"'{collection_field}' must be a list."
+                )
+            if any(
+                not isinstance(item, dict)
+                for item in page[collection_field]
+            ):
+                raise ValueError(
+                    f"{data_type.capitalize()} JSON "
+                    f"'{collection_field}' entries must be objects."
+                )
+
     return data
 
 
-def analyze_multimodal_data(figure_json_path, table_json_path, output_path=None):
+def _index_pages(data, data_type):
+    pages = {}
+    for page in data["pages"]:
+        page_number = page["page_number"]
+        if page_number in pages:
+            raise ValueError(
+                f"{data_type.capitalize()} JSON contains duplicate page "
+                f"number {page_number}."
+            )
+        pages[page_number] = page
+    return pages
+
+
+def _page_images(figure_page, output_directory, page_number):
+    images = []
+    for image in figure_page.get("images", []):
+        image_record = dict(image)
+        image_record["page_number"] = page_number
+        if "path" not in image_record and image_record.get("filename"):
+            image_record["path"] = str(
+                Path(output_directory or "") / image_record["filename"]
+            )
+        images.append(image_record)
+    return images
+
+
+def analyze_multimodal_data(
+    figure_json_path,
+    table_json_path,
+    output_path=None,
+    text_json_path=None,
+):
     """
-    Combine figure and table extraction results page by page.
+    Combine PDF text, figure and table extraction results page by page.
+
+    The text input is optional to preserve compatibility with existing
+    figure-and-table analysis calls.
     """
 
     figure_path = Path(figure_json_path)
     table_path = Path(table_json_path)
+    text_path = Path(text_json_path) if text_json_path is not None else None
 
     if not figure_path.is_file():
         raise FileNotFoundError(f"Figure JSON not found: {figure_path}")
@@ -68,6 +141,11 @@ def analyze_multimodal_data(figure_json_path, table_json_path, output_path=None)
 
     figure_data = load_extraction_json(figure_path, "figure")
     table_data = load_extraction_json(table_path, "table")
+    text_data = None
+    if text_path is not None:
+        if not text_path.is_file():
+            raise FileNotFoundError(f"Text JSON not found: {text_path}")
+        text_data = load_extraction_json(text_path, "text")
 
     if figure_data["filename"] != table_data["filename"]:
         raise ValueError("Both extraction files must belong to the same PDF.")
@@ -75,28 +153,53 @@ def analyze_multimodal_data(figure_json_path, table_json_path, output_path=None)
     if figure_data["total_pages"] != table_data["total_pages"]:
         raise ValueError("Page counts do not match.")
 
-    figure_pages = {
-        page["page_number"]: page
-        for page in figure_data["pages"]
-    }
+    if text_data is not None:
+        if (
+            text_data["filename"] != figure_data["filename"]
+            or text_data["total_pages"] != figure_data["total_pages"]
+        ):
+            raise ValueError(
+                "Text extraction must belong to the same PDF and have the "
+                "same page count."
+            )
 
-    table_pages = {
-        page["page_number"]: page
-        for page in table_data["pages"]
-    }
+    figure_pages = _index_pages(figure_data, "figure")
+    table_pages = _index_pages(table_data, "table")
+    text_pages = (
+        _index_pages(text_data, "text")
+        if text_data is not None
+        else {}
+    )
 
     combined_pages = []
 
     for page_number in range(1, figure_data["total_pages"] + 1):
         figure_page = figure_pages.get(page_number, {})
         table_page = table_pages.get(page_number, {})
+        text_page = text_pages.get(page_number, {})
+        text = text_page.get("text", "")
+        text_is_empty = text_page.get("is_empty", not bool(text))
+        images = _page_images(
+            figure_page,
+            figure_data.get("output_directory"),
+            page_number,
+        )
+        tables = []
+        for table in table_page.get("tables", []):
+            table_record = dict(table)
+            table_record["page_number"] = page_number
+            tables.append(table_record)
+        has_images = any("filename" in image for image in images)
 
         combined_pages.append({
             "page_number": page_number,
-            "image_count": figure_page.get("image_count", 0),
-            "images": figure_page.get("images", []),
-            "table_count": table_page.get("table_count", 0),
-            "tables": table_page.get("tables", [])
+            "text": text,
+            "text_is_empty": text_is_empty,
+            "is_empty": not text.strip() and not has_images and not tables,
+            "image_count": figure_page.get("image_count", len(images)),
+            "images": images,
+            "table_count": table_page.get("table_count", len(tables)),
+            "tables": tables,
         })
 
     result = {
@@ -105,6 +208,12 @@ def analyze_multimodal_data(figure_json_path, table_json_path, output_path=None)
         "total_images": figure_data["total_images"],
         "total_tables": table_data["total_tables"],
         "pages": combined_pages
+    }
+    if text_data is not None:
+        result["metadata"] = text_data.get("metadata", {})
+    result["source_document"] = {
+        "filename": figure_data["filename"],
+        "total_pages": figure_data["total_pages"],
     }
 
     if output_path is None:

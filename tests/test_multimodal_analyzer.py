@@ -1,14 +1,62 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
+from src.scientific_discovery.ingestion.pdf_extractor import extract_pdf_text
+from src.scientific_discovery.multimodal.figure_extractor import extract_pdf_images
 from src.scientific_discovery.multimodal.multimodal_analyzer import (
     analyze_multimodal_data,
 )
+from src.scientific_discovery.multimodal.table_extractor import extract_tables
 
 
 class MultimodalAnalyzerTests(unittest.TestCase):
+    def test_integrates_text_figures_and_tables_from_same_pdf(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            pdf_path = temp / "combined_scientific_test.pdf"
+            shutil.copy("combined_scientific_test.pdf", pdf_path)
+
+            extract_pdf_text(pdf_path)
+            extract_pdf_images(pdf_path, temp / "images")
+            extract_tables(pdf_path, temp / "tables.json")
+            output_path = temp / "combined.json"
+
+            result = analyze_multimodal_data(
+                temp / "combined_scientific_test_images_extracted.json",
+                temp / "tables.json",
+                output_path,
+                text_json_path=temp / "combined_scientific_test_extracted.json",
+            )
+
+            self.assertEqual(result["filename"], "combined_scientific_test.pdf")
+            self.assertEqual(
+                result["source_document"]["filename"],
+                "combined_scientific_test.pdf",
+            )
+            self.assertEqual(result["total_pages"], 2)
+            self.assertTrue(result["metadata"])
+            self.assertIn("Scientific", result["pages"][0]["text"])
+            self.assertFalse(result["pages"][0]["is_empty"])
+            self.assertEqual(result["pages"][0]["image_count"], 1)
+            self.assertEqual(result["pages"][0]["images"][0]["page_number"], 1)
+            self.assertTrue(Path(result["pages"][0]["images"][0]["path"]).is_file())
+            self.assertEqual(result["pages"][0]["table_count"], 1)
+            self.assertEqual(
+                result["pages"][0]["tables"][0]["headers"],
+                [
+                    "Sample ID",
+                    "Temperature (C)",
+                    "pH",
+                    "Enzyme Activity (U/mL)",
+                ],
+            )
+            self.assertEqual(result["pages"][1]["image_count"], 1)
+            self.assertEqual(result["pages"][1]["table_count"], 0)
+            self.assertTrue(output_path.is_file())
+
     def test_combines_figures_and_tables_by_page(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             temp = Path(temp_dir)
@@ -167,6 +215,46 @@ class MultimodalAnalyzerTests(unittest.TestCase):
                 "Page counts do not match",
             ):
                 analyze_multimodal_data(figure_path, table_path)
+
+    def test_rejects_text_from_another_pdf(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            figure_path = temp / "figures.json"
+            table_path = temp / "tables.json"
+            text_path = temp / "text.json"
+            figure_path.write_text(
+                json.dumps({
+                    "filename": "paper.pdf",
+                    "total_pages": 1,
+                    "total_images": 0,
+                    "pages": [],
+                }),
+                encoding="utf-8",
+            )
+            table_path.write_text(
+                json.dumps({
+                    "filename": "paper.pdf",
+                    "total_pages": 1,
+                    "total_tables": 0,
+                    "pages": [],
+                }),
+                encoding="utf-8",
+            )
+            text_path.write_text(
+                json.dumps({
+                    "filename": "another.pdf",
+                    "total_pages": 1,
+                    "pages": [],
+                }),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "same PDF"):
+                analyze_multimodal_data(
+                    figure_path,
+                    table_path,
+                    text_json_path=text_path,
+                )
 
     def test_missing_page_entries_default_to_empty(self):
         with tempfile.TemporaryDirectory() as temp_dir:

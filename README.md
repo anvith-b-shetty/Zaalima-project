@@ -81,19 +81,36 @@ print(validation["issues"])
 Missing required values, extra CSV fields, invalid numeric values, `NaN`,
 and infinity are rejected with row-specific parser errors.
 
-### Combine figures and tables
+### Combine PDF text, figures and tables
 
 ```python
+from src.scientific_discovery.ingestion.pdf_extractor import extract_pdf_text
+from src.scientific_discovery.multimodal.figure_extractor import extract_pdf_images
+from src.scientific_discovery.multimodal.table_extractor import extract_tables
 from src.scientific_discovery.multimodal.multimodal_analyzer import (
     analyze_multimodal_data,
 )
 
+text = extract_pdf_text("combined_scientific_test.pdf")
+figures = extract_pdf_images("combined_scientific_test.pdf")
+table_json_path = "combined_scientific_test_tables_extracted.json"
+tables = extract_tables("combined_scientific_test.pdf", table_json_path)
+
 combined = analyze_multimodal_data(
-    "sample_with_images_images_extracted.json",
-    "sample_with_images_tables_extracted.json",
+    "combined_scientific_test_images_extracted.json",
+    table_json_path,
+    text_json_path="combined_scientific_test_extracted.json",
 )
 print(combined["total_pages"])
+print(combined["pages"][0]["text"])
+print(combined["pages"][0]["images"])
+print(combined["pages"][0]["tables"])
 ```
+
+The combined JSON retains the source PDF filename and metadata, and groups
+extracted text, image paths/metadata, and table headers/rows under their source
+page numbers. The `text_json_path` argument is optional; omitting it preserves
+the existing figures-and-tables-only call.
 
 ## Error handling
 
@@ -107,6 +124,7 @@ The Week 3 implementation provides explicit errors for:
 - Invalid numeric values, `NaN`, and infinity
 - Malformed or incomplete extraction JSON
 - PDF filename or page-count mismatches
+- Encrypted PDFs, which are not supported by the extractors
 
 ## Run tests
 
