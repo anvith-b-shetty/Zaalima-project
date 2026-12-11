@@ -6,6 +6,7 @@ Stores submitted code and structured execution results
 so experiments can be retrieved, searched, and analyzed.
 """
 
+import json
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
@@ -44,7 +45,8 @@ class ExecutionResultStorage:
             raise ValueError("Limit must be greater than zero")
 
     def initialize_database(self):
-        """Create the execution results table if it does not exist."""
+        """Create the table and safely migrate older database schemas."""
+
         with self._connect() as connection:
             connection.execute(
                 """
@@ -60,17 +62,57 @@ class ExecutionResultStorage:
                     started_at TEXT,
                     completed_at TEXT,
                     truncated_output INTEGER NOT NULL DEFAULT 0,
-                    saved_at TEXT NOT NULL
+                    saved_at TEXT NOT NULL,
+                    error_type TEXT,
+                    message TEXT,
+                    suggestions TEXT
                 )
                 """
             )
+
+            # Add new fields to existing databases without deleting records.
+            existing_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(execution_results)"
+                ).fetchall()
+            }
+
+            migrations = {
+                "error_type": "ALTER TABLE execution_results ADD COLUMN error_type TEXT",
+                "message": "ALTER TABLE execution_results ADD COLUMN message TEXT",
+                "suggestions": "ALTER TABLE execution_results ADD COLUMN suggestions TEXT",
+            }
+
+            for column, migration_sql in migrations.items():
+                if column not in existing_columns:
+                    connection.execute(migration_sql)
+
+    @staticmethod
+    def _row_to_dict(row) -> dict:
+        """Convert a database row into a response-friendly dictionary."""
+
+        result = dict(row)
+
+        raw_suggestions = result.get("suggestions")
+
+        if raw_suggestions:
+            try:
+                result["suggestions"] = json.loads(raw_suggestions)
+            except (TypeError, json.JSONDecodeError):
+                result["suggestions"] = []
+        else:
+            result["suggestions"] = []
+
+        return result
 
     def save_result(
         self,
         request: ExecutionRequest,
         response: ExecutionResponse,
     ) -> None:
-        """Save an execution request and its result."""
+        """Save an execution request and its complete result."""
+
         if not response.execution_id:
             raise ValueError("Execution ID cannot be empty")
 
@@ -89,9 +131,12 @@ class ExecutionResultStorage:
                     started_at,
                     completed_at,
                     truncated_output,
-                    saved_at
+                    saved_at,
+                    error_type,
+                    message,
+                    suggestions
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     response.execution_id,
@@ -108,11 +153,15 @@ class ExecutionResultStorage:
                     if response.completed_at else None,
                     int(response.truncated_output),
                     datetime.now().astimezone().isoformat(),
+                    response.error_type,
+                    response.message,
+                    json.dumps(response.suggestions),
                 ),
             )
 
     def get_result(self, execution_id: str) -> dict | None:
         """Retrieve one execution result by its ID."""
+
         with self._connect() as connection:
             row = connection.execute(
                 """
@@ -122,10 +171,11 @@ class ExecutionResultStorage:
                 (execution_id,),
             ).fetchone()
 
-        return dict(row) if row else None
+        return self._row_to_dict(row) if row else None
 
     def get_history(self, limit: int = 100) -> list[dict]:
         """Retrieve recent execution results."""
+
         self._validate_limit(limit)
 
         with self._connect() as connection:
@@ -138,7 +188,7 @@ class ExecutionResultStorage:
                 (limit,),
             ).fetchall()
 
-        return [dict(row) for row in rows]
+        return [self._row_to_dict(row) for row in rows]
 
     def get_history_by_status(
         self,
@@ -146,9 +196,11 @@ class ExecutionResultStorage:
         limit: int = 100,
     ) -> list[dict]:
         """Retrieve execution history filtered by status."""
+
         self._validate_limit(limit)
 
         status = status.lower().strip()
+
         if status not in VALID_STATUSES:
             raise ValueError(
                 "Status must be success, error, or timeout"
@@ -165,17 +217,19 @@ class ExecutionResultStorage:
                 (status, limit),
             ).fetchall()
 
-        return [dict(row) for row in rows]
+        return [self._row_to_dict(row) for row in rows]
 
     def search_history(
         self,
         search_term: str,
         limit: int = 100,
     ) -> list[dict]:
-        """Search execution history in code, stdout, and stderr."""
+        """Search execution history by code, output, or error feedback."""
+
         self._validate_limit(limit)
 
         search_term = search_term.strip()
+
         if not search_term:
             raise ValueError("Search term cannot be empty")
 
@@ -188,13 +242,24 @@ class ExecutionResultStorage:
                 WHERE code LIKE ?
                    OR stdout LIKE ?
                    OR stderr LIKE ?
+                   OR error_type LIKE ?
+                   OR message LIKE ?
+                   OR suggestions LIKE ?
                 ORDER BY saved_at DESC
                 LIMIT ?
                 """,
-                (pattern, pattern, pattern, limit),
+                (
+                    pattern,
+                    pattern,
+                    pattern,
+                    pattern,
+                    pattern,
+                    pattern,
+                    limit,
+                ),
             ).fetchall()
 
-        return [dict(row) for row in rows]
+        return [self._row_to_dict(row) for row in rows]
 
     def get_history_by_date_range(
         self,
@@ -207,6 +272,7 @@ class ExecutionResultStorage:
 
         Expected format: YYYY-MM-DD.
         """
+
         self._validate_limit(limit)
 
         try:
@@ -233,10 +299,11 @@ class ExecutionResultStorage:
                 (start.isoformat(), end.isoformat(), limit),
             ).fetchall()
 
-        return [dict(row) for row in rows]
+        return [self._row_to_dict(row) for row in rows]
 
     def get_history_statistics(self) -> dict:
         """Return summary statistics for all stored executions."""
+
         with self._connect() as connection:
             row = connection.execute(
                 """
