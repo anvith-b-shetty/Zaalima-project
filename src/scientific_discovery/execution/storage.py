@@ -3,11 +3,11 @@
 SQLite storage for Code Execution Engine results.
 
 Stores submitted code and structured execution results
-so experiments can be retrieved later.
+so experiments can be retrieved, searched, and analyzed.
 """
 
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from .model import ExecutionRequest, ExecutionResponse
@@ -15,23 +15,20 @@ from .model import ExecutionRequest, ExecutionResponse
 
 # Default database location: project_root/data/execution_results.db
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_DATABASE_PATH = (
-    PROJECT_ROOT / "data" / "execution_results.db"
-)
+DEFAULT_DATABASE_PATH = PROJECT_ROOT / "data" / "execution_results.db"
+
+VALID_STATUSES = {"success", "error", "timeout"}
 
 
 class ExecutionResultStorage:
-    """Persist and retrieve execution results using SQLite."""
+    """Persist, retrieve, search, and analyze execution results."""
 
     def __init__(
         self,
         database_path: str | Path = DEFAULT_DATABASE_PATH,
     ):
         self.database_path = Path(database_path)
-        self.database_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.initialize_database()
 
     def _connect(self):
@@ -40,9 +37,14 @@ class ExecutionResultStorage:
         connection.row_factory = sqlite3.Row
         return connection
 
+    @staticmethod
+    def _validate_limit(limit: int):
+        """Validate the number of history records requested."""
+        if limit < 1:
+            raise ValueError("Limit must be greater than zero")
+
     def initialize_database(self):
         """Create the execution results table if it does not exist."""
-
         with self._connect() as connection:
             connection.execute(
                 """
@@ -69,7 +71,6 @@ class ExecutionResultStorage:
         response: ExecutionResponse,
     ) -> None:
         """Save an execution request and its result."""
-
         if not response.execution_id:
             raise ValueError("Execution ID cannot be empty")
 
@@ -110,12 +111,8 @@ class ExecutionResultStorage:
                 ),
             )
 
-    def get_result(
-        self,
-        execution_id: str,
-    ) -> dict | None:
+    def get_result(self, execution_id: str) -> dict | None:
         """Retrieve one execution result by its ID."""
-
         with self._connect() as connection:
             row = connection.execute(
                 """
@@ -127,14 +124,9 @@ class ExecutionResultStorage:
 
         return dict(row) if row else None
 
-    def get_history(
-        self,
-        limit: int = 100,
-    ) -> list[dict]:
+    def get_history(self, limit: int = 100) -> list[dict]:
         """Retrieve recent execution results."""
-
-        if limit < 1:
-            raise ValueError("Limit must be greater than zero")
+        self._validate_limit(limit)
 
         with self._connect() as connection:
             rows = connection.execute(
@@ -147,3 +139,127 @@ class ExecutionResultStorage:
             ).fetchall()
 
         return [dict(row) for row in rows]
+
+    def get_history_by_status(
+        self,
+        status: str,
+        limit: int = 100,
+    ) -> list[dict]:
+        """Retrieve execution history filtered by status."""
+        self._validate_limit(limit)
+
+        status = status.lower().strip()
+        if status not in VALID_STATUSES:
+            raise ValueError(
+                "Status must be success, error, or timeout"
+            )
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM execution_results
+                WHERE LOWER(status) = ?
+                ORDER BY saved_at DESC
+                LIMIT ?
+                """,
+                (status, limit),
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    def search_history(
+        self,
+        search_term: str,
+        limit: int = 100,
+    ) -> list[dict]:
+        """Search execution history in code, stdout, and stderr."""
+        self._validate_limit(limit)
+
+        search_term = search_term.strip()
+        if not search_term:
+            raise ValueError("Search term cannot be empty")
+
+        pattern = f"%{search_term}%"
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM execution_results
+                WHERE code LIKE ?
+                   OR stdout LIKE ?
+                   OR stderr LIKE ?
+                ORDER BY saved_at DESC
+                LIMIT ?
+                """,
+                (pattern, pattern, pattern, limit),
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    def get_history_by_date_range(
+        self,
+        start_date: str,
+        end_date: str,
+        limit: int = 100,
+    ) -> list[dict]:
+        """
+        Retrieve history saved between two inclusive ISO dates.
+
+        Expected format: YYYY-MM-DD.
+        """
+        self._validate_limit(limit)
+
+        try:
+            start = date.fromisoformat(start_date)
+            end = date.fromisoformat(end_date)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "Dates must use YYYY-MM-DD format"
+            ) from exc
+
+        if start > end:
+            raise ValueError(
+                "Start date cannot be later than end date"
+            )
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM execution_results
+                WHERE DATE(saved_at) BETWEEN ? AND ?
+                ORDER BY saved_at DESC
+                LIMIT ?
+                """,
+                (start.isoformat(), end.isoformat(), limit),
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    def get_history_statistics(self) -> dict:
+        """Return summary statistics for all stored executions."""
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_executions,
+                    SUM(CASE WHEN LOWER(status) = 'success'
+                        THEN 1 ELSE 0 END) AS success_count,
+                    SUM(CASE WHEN LOWER(status) = 'error'
+                        THEN 1 ELSE 0 END) AS error_count,
+                    SUM(CASE WHEN LOWER(status) = 'timeout'
+                        THEN 1 ELSE 0 END) AS timeout_count,
+                    COALESCE(AVG(execution_time_ms), 0)
+                        AS average_execution_time_ms
+                FROM execution_results
+                """
+            ).fetchone()
+
+        return {
+            "total_executions": row["total_executions"],
+            "success_count": row["success_count"] or 0,
+            "error_count": row["error_count"] or 0,
+            "timeout_count": row["timeout_count"] or 0,
+            "average_execution_time_ms": round(
+                row["average_execution_time_ms"], 2
+            ),
+        }
