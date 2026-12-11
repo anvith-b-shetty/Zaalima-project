@@ -2,8 +2,8 @@
 """
 Data models for the Code Execution Engine.
 
-Defines the request received from the AI agent
-and the structured response returned by the executor.
+Defines execution requests and structured responses
+with clear error feedback.
 """
 
 from datetime import datetime
@@ -70,3 +70,18 @@ class ExecutionResponse(BaseModel):
     completed_at: datetime | None = None
 
     truncated_output: bool = False
+
+    error_type: str | None = Field(
+        default=None,
+        description="Category of execution failure",
+    )
+
+    message: str | None = Field(
+        default=None,
+        description="Human-readable execution feedback",
+    )
+
+    suggestions: list[str] = Field(
+        default_factory=list,
+        description="Suggested actions for resolving the issue",
+    )
