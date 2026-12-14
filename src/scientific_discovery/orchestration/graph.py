@@ -1,5 +1,6 @@
 from scientific_discovery.execution.executor import CodeExecutor
 from scientific_discovery.execution.model import ExecutionRequest
+from scientific_discovery.execution.storage import ExecutionResultStorage
 from langgraph.graph import StateGraph, START, END
 
 from scientific_discovery.orchestration.state import ResearchState
@@ -13,6 +14,7 @@ from scientific_discovery.agents.experiment_designer.code_generator import (
 
 MAX_ITERATIONS = 3
 docker_executor = CodeExecutor()
+execution_storage = ExecutionResultStorage()
 
 # -----------------------------------------
 # Agent 1: Literature Reviewer
@@ -137,6 +139,18 @@ def code_executor(state: ResearchState):
 
         # Convert Pydantic response into a dictionary.
         result = response.model_dump()
+
+        # Persist the execution result in SQLite.
+        try:
+            execution_storage.save_result(request, response)
+            print("\nExecution result saved to SQLite.")
+        except Exception as storage_error:
+            storage_message = (
+                f"Execution succeeded/finished, but database storage failed: "
+                f"{storage_error}"
+        )
+            errors.append(storage_message)
+            print(f"\nStorage Warning: {storage_message}")
 
         if result["status"] != "success":
             errors.append(

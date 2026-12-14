@@ -1,3 +1,4 @@
+
 # Python
 __pycache__/
 *.py[cod]
@@ -34,3 +35,6 @@ Thumbs.db
 data/raw/*
 data/processed/*
 experiments/results/
+
+# Runtime execution database
+data/execution_results.db

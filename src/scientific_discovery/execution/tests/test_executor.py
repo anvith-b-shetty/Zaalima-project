@@ -1,9 +1,13 @@
 
 """
-Unit tests for the Code Executor Output Handler.
+Unit tests for the Code Executor and Output Handler.
 """
 
+from datetime import timezone
+
 from src.scientific_discovery.execution.output_handler import OutputHandler
+from src.scientific_discovery.execution.model import ExecutionRequest
+from src.scientific_discovery.execution.executor import CodeExecutor
 
 
 def test_successful_execution():
@@ -94,3 +98,43 @@ def test_negative_execution_time():
     )
 
     assert result.execution_time_ms == 0
+
+
+def test_execution_response_has_metadata():
+    executor = CodeExecutor()
+
+    result = executor.execute(
+        ExecutionRequest(code="print(10 + 20)")
+    )
+
+    assert result.execution_id
+    assert result.status == "success"
+    assert result.started_at is not None
+    assert result.completed_at is not None
+    assert result.execution_time_ms >= 0
+
+
+def test_execution_id_is_unique():
+    executor = CodeExecutor()
+
+    first = executor.execute(
+        ExecutionRequest(code="print('first')")
+    )
+
+    second = executor.execute(
+        ExecutionRequest(code="print('second')")
+    )
+
+    assert first.execution_id != second.execution_id
+
+
+def test_execution_timestamps_are_utc():
+    executor = CodeExecutor()
+
+    result = executor.execute(
+        ExecutionRequest(code="print('timestamp test')")
+    )
+
+    assert result.started_at.tzinfo == timezone.utc
+    assert result.completed_at.tzinfo == timezone.utc
+    assert result.completed_at >= result.started_at
