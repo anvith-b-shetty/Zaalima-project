@@ -11,8 +11,18 @@ import logging
 from typing import Any, Optional
 import requests
 
+from .context_manager import ContextWindowManager
 from .experiment_store import ExperimentMemoryStore
-from .models import Citation, ExperimentRun, TokenCostRecord, WorkflowStep
+from .models import (
+    Citation,
+    ContextMemoryState,
+    ExperimentRun,
+    MultimodalArtifact,
+    TokenCostRecord,
+    UploadedPaper,
+    WorkflowStep,
+)
+from .paper_parser import parse_uploaded_file
 
 logger = logging.getLogger(__name__)
 
@@ -183,3 +193,68 @@ class AgentMonitorClient:
             ],
         )
         return self.store.add_workflow_step(experiment_id, step)
+
+    # --- Week 3 Integration: Multimodal VLM & Context Window Optimization ---
+    def record_multimodal_artifact(
+        self,
+        experiment_id: str,
+        artifact: MultimodalArtifact,
+    ) -> Optional[ExperimentRun]:
+        """Called by Multimodal Ingestion (LLaVA) or Code Executor to attach figures/charts."""
+        return self.store.add_multimodal_artifact(experiment_id, artifact)
+
+    def compress_experiment_context(
+        self,
+        experiment_id: str,
+        max_tokens: Optional[int] = None,
+        keep_recent: int = 4,
+        force: bool = False,
+    ) -> Optional[ContextMemoryState]:
+        """Run sliding-window context optimization for a long-running experiment."""
+        exp = self.store.get_experiment(experiment_id)
+        if not exp:
+            return None
+
+        mgr = ContextWindowManager.from_experiment(
+            exp,
+            max_tokens=max_tokens or exp.context_memory.max_tokens,
+            keep_recent=keep_recent,
+        )
+        mgr.compact(force=force)
+        state = mgr.to_state()
+        self.store.update_context_memory(experiment_id, state)
+        return state
+
+    def record_uploaded_paper(
+        self,
+        experiment_id: str,
+        filename: str,
+        content_bytes: bytes,
+        auto_ground: bool = True,
+        **metadata_kwargs: Any,
+    ) -> Optional[UploadedPaper]:
+        """Parse an uploaded research paper, attach it to the experiment, and optionally ground it."""
+        exp = self.store.get_experiment(experiment_id)
+        if not exp:
+            return None
+
+        paper = parse_uploaded_file(filename=filename, content_bytes=content_bytes, **metadata_kwargs)
+        self.store.add_uploaded_paper(experiment_id, paper)
+        if auto_ground:
+            self.store.ground_paper_as_citation(experiment_id, paper.paper_id)
+
+        step = WorkflowStep(
+            step_id=f"step-paper-{datetime.now(timezone.utc).strftime('%H%M%S')}",
+            agent_role="literature_reviewer",
+            title=f"Ingested Paper: {paper.title[:48]}",
+            description=f"Parsed {paper.page_count} page(s), {paper.word_count} words ({paper.file_format.upper()}).",
+            status="completed",
+            started_at=datetime.now(timezone.utc),
+            duration_ms=280,
+            logs=[
+                f"Uploaded '{paper.filename}' ({paper.file_size_bytes} bytes, sha256={paper.sha256})",
+                f"Extracted {len(paper.extracted_info.sections)} sections and {len(paper.extracted_info.statistical_metrics)} statistical metrics.",
+            ],
+        )
+        self.store.add_workflow_step(experiment_id, step)
+        return paper

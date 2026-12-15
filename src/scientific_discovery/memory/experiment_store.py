@@ -13,7 +13,16 @@ from typing import Any, Optional
 import uuid
 
 from .config import DEFAULT_EXPERIMENTS_FILE
-from .models import Citation, ExperimentRun, TokenCostRecord, WorkflowStep
+from .models import (
+    Citation,
+    ContextMemoryState,
+    ExperimentRun,
+    MultimodalArtifact,
+    TokenCostRecord,
+    UploadedPaper,
+    WorkflowStep,
+)
+from .paper_parser import paper_to_citation
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +118,104 @@ class ExperimentMemoryStore:
             exp.citations.append(citation)
             self.save_to_disk()
         return exp
+
+    def add_multimodal_artifact(
+        self,
+        experiment_id: str,
+        artifact: MultimodalArtifact,
+    ) -> Optional[ExperimentRun]:
+        """Attach a chart, PDF figure, or VLM interpretation artifact to an experiment."""
+        exp = self.get_experiment(experiment_id)
+        if not exp:
+            return None
+
+        existing_idx = next(
+            (i for i, a in enumerate(exp.multimodal_artifacts) if a.artifact_id == artifact.artifact_id),
+            None,
+        )
+        if existing_idx is not None:
+            exp.multimodal_artifacts[existing_idx] = artifact
+        else:
+            exp.multimodal_artifacts.append(artifact)
+
+        self.save_to_disk()
+        return exp
+
+    def update_context_memory(
+        self,
+        experiment_id: str,
+        context_state: ContextMemoryState,
+    ) -> Optional[ExperimentRun]:
+        """Persist updated context window optimization state for an experiment."""
+        exp = self.get_experiment(experiment_id)
+        if not exp:
+            return None
+
+        exp.context_memory = context_state
+        self.save_to_disk()
+        return exp
+
+    def add_uploaded_paper(
+        self,
+        experiment_id: str,
+        paper: UploadedPaper,
+    ) -> Optional[ExperimentRun]:
+        """Store or update an uploaded research paper on an experiment."""
+        exp = self.get_experiment(experiment_id)
+        if not exp:
+            return None
+
+        existing_idx = next(
+            (i for i, p in enumerate(exp.uploaded_papers) if p.paper_id == paper.paper_id or (p.sha256 and p.sha256 == paper.sha256)),
+            None,
+        )
+        if existing_idx is not None:
+            exp.uploaded_papers[existing_idx] = paper
+        else:
+            exp.uploaded_papers.append(paper)
+
+        self.save_to_disk()
+        return exp
+
+    def get_uploaded_paper(self, experiment_id: str, paper_id: str) -> Optional[UploadedPaper]:
+        """Retrieve a specific uploaded paper by ID."""
+        exp = self.get_experiment(experiment_id)
+        if not exp:
+            return None
+        return next((p for p in exp.uploaded_papers if p.paper_id == paper_id), None)
+
+    def delete_uploaded_paper(self, experiment_id: str, paper_id: str) -> bool:
+        """Delete an uploaded paper from an experiment."""
+        exp = self.get_experiment(experiment_id)
+        if not exp:
+            return False
+        before = len(exp.uploaded_papers)
+        exp.uploaded_papers = [p for p in exp.uploaded_papers if p.paper_id != paper_id]
+        if len(exp.uploaded_papers) < before:
+            self.save_to_disk()
+            return True
+        return False
+
+    def ground_paper_as_citation(
+        self,
+        experiment_id: str,
+        paper_id: str,
+        similarity_score: float = 0.91,
+    ) -> Optional[Citation]:
+        """Convert an uploaded paper's extracted info into a grounded experiment citation."""
+        exp = self.get_experiment(experiment_id)
+        if not exp:
+            return None
+        paper = next((p for p in exp.uploaded_papers if p.paper_id == paper_id), None)
+        if not paper:
+            return None
+
+        cit = paper_to_citation(paper, similarity_score=similarity_score)
+        if not any(c.citation_id == cit.citation_id for c in exp.citations):
+            exp.citations.append(cit)
+        paper.ingestion_status = "grounded"
+        self.save_to_disk()
+        return cit
 
     def update_cost(
         self,

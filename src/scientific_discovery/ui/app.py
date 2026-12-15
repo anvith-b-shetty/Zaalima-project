@@ -21,12 +21,17 @@ import streamlit as st
 from src.scientific_discovery.memory.agent_monitor import AgentMonitorClient
 from src.scientific_discovery.memory.experiment_store import ExperimentMemoryStore
 from src.scientific_discovery.memory.models import Citation, ExperimentRun, TokenCostRecord, WorkflowStep
-from src.scientific_discovery.ui.components.citation_view import render_citation_view
-from src.scientific_discovery.ui.components.cost_view import render_cost_view
-from src.scientific_discovery.ui.components.execution_logs_view import render_execution_logs_view
-from src.scientific_discovery.ui.components.experiment_history_view import render_history_view
-from src.scientific_discovery.ui.components.synthesis_preview import render_synthesis_preview
-from src.scientific_discovery.ui.components.workflow_view import render_workflow_view
+from src.scientific_discovery.ui.components import (
+    render_citation_view,
+    render_context_memory_view,
+    render_cost_view,
+    render_execution_logs_view,
+    render_history_view,
+    render_multimodal_critic_view,
+    render_research_paper_view,
+    render_synthesis_preview,
+    render_workflow_view,
+)
 from src.scientific_discovery.ui.theme import GLOBAL_CSS, render_page_header
 
 
@@ -234,10 +239,13 @@ else:
         unsafe_allow_html=True,
     )
 
-    # 6 Main Tabs matching Member 5 responsibilities (Mon - Fri)
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
+    # 9 Integrated Dashboard Modules (Week 1 - Week 3)
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs(
         [
             "🤖 Agent Workflow",
+            "📄 Research Papers",
+            "📊 Multimodal & Critic",
+            "🧠 Context Memory",
             "📚 Literature Citations",
             "📟 Execution Logs",
             "💰 Cost & Telemetry",
@@ -250,19 +258,28 @@ else:
         render_workflow_view(active_experiment)
 
     with tab2:
-        render_citation_view(active_experiment)
+        render_research_paper_view(active_experiment, store)
 
     with tab3:
-        render_execution_logs_view(active_experiment)
+        render_multimodal_critic_view(active_experiment, store)
 
     with tab4:
-        render_cost_view(active_experiment, summary)
+        render_context_memory_view(active_experiment, store)
 
     with tab5:
+        render_citation_view(active_experiment)
+
+    with tab6:
+        render_execution_logs_view(active_experiment)
+
+    with tab7:
+        render_cost_view(active_experiment, summary)
+
+    with tab8:
         selected_from_history = render_history_view(store)
         if selected_from_history and selected_from_history != st.session_state.selected_exp_id:
             st.session_state.selected_exp_id = selected_from_history
             st.rerun()
 
-    with tab6:
+    with tab9:
         render_synthesis_preview(active_experiment)

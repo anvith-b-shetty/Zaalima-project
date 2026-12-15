@@ -10,11 +10,14 @@ from src.scientific_discovery.memory.experiment_store import ExperimentMemorySto
 from src.scientific_discovery.memory.models import (
     Citation,
     ExperimentRun,
+    MultimodalArtifact,
     TokenCostRecord,
     WorkflowStep,
 )
 from src.scientific_discovery.memory.workflow_tracker import WorkflowTracker
 from src.scientific_discovery.memory.agent_monitor import AgentMonitorClient
+from src.scientific_discovery.memory.context_manager import ContextWindowManager
+from src.scientific_discovery.memory.paper_parser import parse_uploaded_file
 
 
 @pytest.fixture
@@ -306,5 +309,259 @@ def test_agent_monitor_client(temp_store):
     assert updated.p_value == 0.002
     assert updated.status == "completed"
     assert len(updated.workflow_steps) == 4
+
+
+# ==================== WEEK 3 DELIVERABLES TESTS ====================
+
+def test_context_window_manager_compaction():
+    """Test sliding-window compaction and pinned anchor retention (Week 3)."""
+    mgr = ContextWindowManager(max_tokens=300, compaction_threshold=0.75, keep_recent=2)
+
+    mgr.add_message(
+        role="system",
+        agent_role="hypothesis_generator",
+        content="HYPOTHESIS: Local GC enrichment suppresses Cas9 off-target cleavage.",
+        pinned=True,
+    )
+
+    for i in range(6):
+        mgr.add_message(
+            role="assistant",
+            agent_role="code_executor",
+            content=(
+                f"Iteration {i}: Running bootstrap Monte Carlo batch {i} with 10,000 samples. "
+                f"ERROR: Minor tolerance drift resolved on retry; intermediate p-value={0.01 + i * 0.001:.4f}."
+            ),
+            pinned=False,
+        )
+
+    assert mgr.needs_compaction() is True
+    result = mgr.compact()
+    assert result["compacted"] is True
+    assert result["compaction_events"] >= 1
+    assert result["saved_tokens"] > 0
+    assert "Episodic Compaction" in mgr.episodic_summary
+
+    # Pinned hypothesis must still be retained verbatim
+    prompt_ctx = mgr.get_prompt_context()
+    assert any("HYPOTHESIS: Local GC enrichment" in m["content"] for m in prompt_ctx)
+    assert any("EPISODIC MEMORY SUMMARY" in m["content"] for m in prompt_ctx)
+
+
+def test_context_manager_from_experiment(temp_store):
+    """Test building optimized context directly from a multi-step ExperimentRun (Week 3)."""
+    exp = temp_store.create_experiment(name="Long Run", hypothesis="Multi-day gene regulatory shift")
+    for i in range(6):
+        temp_store.add_workflow_step(
+            exp.experiment_id,
+            WorkflowStep(
+                step_id=f"s-{i}",
+                agent_role="code_executor",
+                title=f"Epoch {i}",
+                description=f"Executing long simulation trace number {i} across chromatin clusters.",
+                status="completed",
+                duration_ms=500,
+                logs=[f"Exit code 0 | Completed pass {i} with p=0.0042 significant signal."],
+            ),
+        )
+
+    reloaded = temp_store.get_experiment(exp.experiment_id)
+    mgr = ContextWindowManager.from_experiment(reloaded, max_tokens=500, keep_recent=2)
+    util = mgr.get_utilization()
+
+    assert util["active_tokens"] <= util["raw_tokens"]
+    assert any(m.pinned for m in mgr.messages)
+
+
+def test_multimodal_artifact_storage_and_persistence(temp_store):
+    """Test recording and persisting multimodal VLM/chart artifacts (Week 3)."""
+    exp = temp_store.create_experiment(name="VLM Figure Test", hypothesis="Dose response curve")
+    client = AgentMonitorClient(store=temp_store)
+
+    art = MultimodalArtifact(
+        artifact_id="art-001",
+        title="Figure 2B: Binding Kinetics",
+        artifact_type="pdf_figure",
+        source="pdf_vlm",
+        vlm_model="llava-1.6-34b",
+        vlm_caption="Observed sigmoidal saturation above 120 nM inhibitor concentration.",
+        extracted_metrics={"ic50_nm": 42.5, "r_squared": 0.98},
+    )
+    client.record_multimodal_artifact(exp.experiment_id, art)
+
+    # Reload from disk to verify persistence
+    fresh_store = ExperimentMemoryStore(storage_path=temp_store.storage_path)
+    loaded = fresh_store.get_experiment(exp.experiment_id)
+    assert loaded is not None
+    assert len(loaded.multimodal_artifacts) == 1
+    assert loaded.multimodal_artifacts[0].vlm_model == "llava-1.6-34b"
+    assert loaded.multimodal_artifacts[0].extracted_metrics["ic50_nm"] == 42.5
+
+
+def test_agent_monitor_context_compression(temp_store):
+    """Test AgentMonitorClient.compress_experiment_context persistence (Week 3)."""
+    exp = temp_store.create_experiment(name="Compress Persist", hypothesis="Chromatin folding")
+    for i in range(5):
+        temp_store.add_workflow_step(
+            exp.experiment_id,
+            WorkflowStep(
+                step_id=f"step-{i}",
+                agent_role="hypothesis_generator",
+                title=f"Refinement {i}",
+                description="Iterative hypothesis tightening with grounded literature evidence.",
+                status="completed",
+                duration_ms=400,
+                logs=["Finding: conserved motif detected."],
+            ),
+        )
+
+    client = AgentMonitorClient(store=temp_store)
+    state = client.compress_experiment_context(exp.experiment_id, max_tokens=450, keep_recent=2, force=True)
+
+    assert state is not None
+    assert state.compaction_events >= 1
+    assert state.compressed_tokens <= state.raw_tokens
+
+    reloaded = temp_store.get_experiment(exp.experiment_id)
+    assert reloaded.context_memory.compaction_events >= 1
+    assert len(reloaded.context_memory.retained_messages) > 0
+
+
+# ==================== WEEK 3 PAPER PIPELINE & INTEGRATION TESTS ====================
+
+def test_paper_upload_and_extraction_markdown():
+    """Test research paper parsing and structured extraction (Mon-Thu Week 3)."""
+    sample_md = b"""# Quantum Dot Cellular Labeling Kinetics
+Authors: Patel, A., Chen, L.
+
+## Abstract
+We investigate photostability of CdSe quantum dots across n = 450 live-cell imaging trajectories.
+Our experiments demonstrate significant signal persistence (p = 0.0018, 95% CI [0.81, 0.96], R^2 = 0.972).
+
+## Methodology
+Decay curves follow $$I(t) = I_0 e^{-\\lambda t}$$ as illustrated in Figure 1 and Table 2.
+Prior baseline (arxiv:2402.11223; 10.1021/acsnano.3c01234) reported shorter half-lives.
+"""
+    paper = parse_uploaded_file("qd_kinetics.md", sample_md, year_override=2025, source_override="arxiv")
+
+    assert paper.file_format == "md"
+    assert paper.title == "Quantum Dot Cellular Labeling Kinetics"
+    assert paper.authors == ["Patel, A.", "Chen, L."]
+    assert "Abstract" in paper.extracted_info.sections
+    assert "Methodology" in paper.extracted_info.sections
+    assert any("0.0018" in s["value"] for s in paper.extracted_info.statistical_metrics)
+    assert any("I(t)" in eq for eq in paper.extracted_info.equations)
+    assert any("2402.11223" in ref for ref in paper.extracted_info.references)
+    assert any("Figure 1" in fm for fm in paper.extracted_info.figure_mentions)
+
+
+def test_pdf_upload_parsing_with_zlib_stream():
+    """Test built-in PDF parser handling compressed FlateDecode streams and /Info metadata."""
+    import zlib
+
+    stream_payload = zlib.compress(
+        b"BT /F1 12 Tf (CRISPR Off-Target Study demonstrates significant reduction with p = 0.0042) Tj ET"
+    )
+    fake_pdf = (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n"
+        b"4 0 obj << /Length " + str(len(stream_payload)).encode() + b" >>\nstream\n"
+        + stream_payload
+        + b"\nendstream\nendobj\n"
+        b"5 0 obj << /Title (CRISPR PDF Study) /Author (Doudna, J.) >> endobj\n"
+        b"%%EOF"
+    )
+
+    paper = parse_uploaded_file("crispr_study.pdf", fake_pdf)
+    assert paper.file_format == "pdf"
+    assert paper.title == "CRISPR PDF Study"
+    assert "Doudna, J." in paper.authors
+    assert "0.0042" in paper.raw_text
+    assert any("0.0042" in s["value"] for s in paper.extracted_info.statistical_metrics)
+
+
+def test_uploaded_paper_store_grounding_and_deletion(temp_store):
+    """Test storing, persisting, grounding into citations, and deleting uploaded papers."""
+    exp = temp_store.create_experiment(name="Paper Store Test", hypothesis="Test grounding")
+    paper = parse_uploaded_file(
+        "notes.txt",
+        b"Sample Research Note\nAuthors: Rao, K.\nResults demonstrate p < 0.01 correlation across 200 trials.",
+    )
+    temp_store.add_uploaded_paper(exp.experiment_id, paper)
+
+    fresh_store = ExperimentMemoryStore(storage_path=temp_store.storage_path)
+    loaded_paper = fresh_store.get_uploaded_paper(exp.experiment_id, paper.paper_id)
+    assert loaded_paper is not None
+    assert loaded_paper.filename == "notes.txt"
+
+    cit = fresh_store.ground_paper_as_citation(exp.experiment_id, paper.paper_id)
+    assert cit is not None
+    reloaded_exp = fresh_store.get_experiment(exp.experiment_id)
+    assert len(reloaded_exp.citations) == 1
+    assert reloaded_exp.uploaded_papers[0].ingestion_status == "grounded"
+
+    assert fresh_store.delete_uploaded_paper(exp.experiment_id, paper.paper_id) is True
+    assert len(fresh_store.get_experiment(exp.experiment_id).uploaded_papers) == 0
+
+
+def test_full_dashboard_integration_pipeline(temp_store):
+    """End-to-end Friday integration test across memory, papers, multimodal, critic & UI modules."""
+    exp = temp_store.create_experiment(name="Full Integration", hypothesis="Integrated discovery check")
+    client = AgentMonitorClient(store=temp_store)
+
+    paper = client.record_uploaded_paper(
+        exp.experiment_id,
+        filename="e2e_paper.md",
+        content_bytes=b"# E2E Study\n## Abstract\nSignificant gain observed (p = 0.003, n = 120).",
+        auto_ground=True,
+    )
+    assert paper is not None
+
+    client.record_hypothesis(exp.experiment_id, "Validated E2E Hypothesis", duration_ms=100)
+    client.record_code_execution(exp.experiment_id, "print(1)", "1\n", "", exit_code=0, execution_time_ms=120)
+    client.record_multimodal_artifact(
+        exp.experiment_id,
+        MultimodalArtifact(artifact_id="art-e2e", title="E2E Plot", vlm_caption="Clear positive slope."),
+    )
+    client.record_critic_evaluation(exp.experiment_id, p_value=0.003, verdict="Validated", confidence_interval=(0.8, 0.95))
+    ctx_state = client.compress_experiment_context(exp.experiment_id, max_tokens=600, keep_recent=2, force=True)
+
+    assert ctx_state is not None
+    final_exp = temp_store.get_experiment(exp.experiment_id)
+    assert len(final_exp.uploaded_papers) == 1
+    assert len(final_exp.citations) == 1
+    assert len(final_exp.multimodal_artifacts) == 1
+    assert final_exp.p_value == 0.003
+
+    # Verify all 9 dashboard component renderers import cleanly
+    from src.scientific_discovery.ui.components import (
+        render_citation_view,
+        render_context_memory_view,
+        render_cost_view,
+        render_execution_logs_view,
+        render_history_view,
+        render_multimodal_critic_view,
+        render_research_paper_view,
+        render_synthesis_preview,
+        render_workflow_view,
+    )
+    assert all(
+        callable(fn)
+        for fn in (
+            render_citation_view,
+            render_context_memory_view,
+            render_cost_view,
+            render_execution_logs_view,
+            render_history_view,
+            render_multimodal_critic_view,
+            render_research_paper_view,
+            render_synthesis_preview,
+            render_workflow_view,
+        )
+    )
+
+
 
 
