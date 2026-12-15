@@ -227,7 +227,7 @@ def _render_uploaded_paper_details(experiment: ExperimentRun, store: ExperimentM
                 st.rerun()
 
 
-def _select_active_paper(experiment: ExperimentRun) -> UploadedPaper | None:
+def _select_active_paper(experiment: ExperimentRun, scope: str = "default") -> UploadedPaper | None:
     """Shared selector for Preview and Extracted Information views."""
     papers = experiment.uploaded_papers
     if not papers:
@@ -243,7 +243,7 @@ def _select_active_paper(experiment: ExperimentRun) -> UploadedPaper | None:
         options=paper_ids,
         index=default_idx,
         format_func=lambda pid: next((f"{p.title[:60]} ({p.filename})" for p in papers if p.paper_id == pid), pid),
-        key=f"paper_picker_{experiment.experiment_id}",
+        key=f"paper_picker_{scope}_{experiment.experiment_id}",
     )
     st.session_state[f"selected_paper_{experiment.experiment_id}"] = chosen_id
     return next((p for p in papers if p.paper_id == chosen_id), papers[0])
@@ -251,7 +251,7 @@ def _select_active_paper(experiment: ExperimentRun) -> UploadedPaper | None:
 
 def _render_paper_preview_page(experiment: ExperimentRun) -> None:
     """Wednesday Deliverable: Interactive Research Paper Preview Page."""
-    paper = _select_active_paper(experiment)
+    paper = _select_active_paper(experiment, scope="preview")
     if not paper:
         return
 
@@ -323,6 +323,7 @@ def _render_paper_preview_page(experiment: ExperimentRun) -> None:
                 file_name=paper.filename,
                 mime="application/pdf" if paper.file_format == "pdf" else "text/plain",
                 width="stretch",
+                key=f"dl_orig_{paper.paper_id}",
             )
     with d2:
         st.download_button(
@@ -331,6 +332,7 @@ def _render_paper_preview_page(experiment: ExperimentRun) -> None:
             file_name=f"{paper.paper_id}_extracted.txt",
             mime="text/plain",
             width="stretch",
+            key=f"dl_txt_{paper.paper_id}",
         )
 
 
@@ -360,7 +362,7 @@ def _render_page_navigator(paper: UploadedPaper) -> None:
 
 def _render_extracted_research_info(experiment: ExperimentRun, store: ExperimentMemoryStore) -> None:
     """Thursday Deliverable: Display structured extracted research information."""
-    paper = _select_active_paper(experiment)
+    paper = _select_active_paper(experiment, scope="extract")
     if not paper:
         return
 
@@ -455,6 +457,7 @@ def _render_extracted_research_info(experiment: ExperimentRun, store: Experiment
             file_name=f"{paper.paper_id}_extracted_research_info.json",
             mime="application/json",
             width="stretch",
+            key=f"dl_json_{paper.paper_id}",
         )
     with ex2:
         if st.button("🔗 Ground Extracted Info into Experiment Citations", type="primary", width="stretch", key=f"promote_{paper.paper_id}"):
