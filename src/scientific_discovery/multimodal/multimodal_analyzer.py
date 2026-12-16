@@ -2,6 +2,14 @@ import json
 from pathlib import Path
 
 
+def _count_page_images(figure_page):
+    return sum(
+        1
+        for image in figure_page.get("images", [])
+        if "error" not in image
+    )
+
+
 def load_extraction_json(path, data_type):
     """Load and validate the required top-level extraction fields."""
 
@@ -86,6 +94,44 @@ def load_extraction_json(path, data_type):
                     f"{data_type.capitalize()} JSON "
                     f"'{collection_field}' entries must be objects."
                 )
+
+    if data_type in ("figure", "table"):
+        collection_field = "images" if data_type == "figure" else "tables"
+        count_field = "total_images" if data_type == "figure" else "total_tables"
+        page_count_field = (
+            "image_count" if data_type == "figure" else "table_count"
+        )
+
+        total_items = 0
+        for page in data["pages"]:
+            item_count = (
+                _count_page_images(page)
+                if data_type == "figure"
+                else len(page.get(collection_field, []))
+            )
+            declared_page_count = page.get(page_count_field, item_count)
+            if (
+                isinstance(declared_page_count, bool)
+                or not isinstance(declared_page_count, int)
+                or declared_page_count != item_count
+            ):
+                raise ValueError(
+                    f"{data_type.capitalize()} JSON page "
+                    f"{page['page_number']} has a {page_count_field} value "
+                    "that does not match its contents."
+                )
+            total_items += item_count
+
+        declared_total = data[count_field]
+        if (
+            isinstance(declared_total, bool)
+            or not isinstance(declared_total, int)
+            or declared_total != total_items
+        ):
+            raise ValueError(
+                f"{data_type.capitalize()} JSON {count_field} value does "
+                "not match its page contents."
+            )
 
     return data
 
@@ -184,29 +230,29 @@ def analyze_multimodal_data(
             figure_data.get("output_directory"),
             page_number,
         )
+        image_count = _count_page_images(figure_page)
         tables = []
         for table in table_page.get("tables", []):
             table_record = dict(table)
             table_record["page_number"] = page_number
             tables.append(table_record)
-        has_images = any("filename" in image for image in images)
 
         combined_pages.append({
             "page_number": page_number,
             "text": text,
             "text_is_empty": text_is_empty,
-            "is_empty": not text.strip() and not has_images and not tables,
-            "image_count": figure_page.get("image_count", len(images)),
+            "is_empty": not text.strip() and image_count == 0 and not tables,
+            "image_count": image_count,
             "images": images,
-            "table_count": table_page.get("table_count", len(tables)),
+            "table_count": len(tables),
             "tables": tables,
         })
 
     result = {
         "filename": figure_data["filename"],
         "total_pages": figure_data["total_pages"],
-        "total_images": figure_data["total_images"],
-        "total_tables": table_data["total_tables"],
+        "total_images": sum(page["image_count"] for page in combined_pages),
+        "total_tables": sum(page["table_count"] for page in combined_pages),
         "pages": combined_pages
     }
     if text_data is not None:

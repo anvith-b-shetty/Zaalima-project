@@ -293,6 +293,89 @@ class MultimodalAnalyzerTests(unittest.TestCase):
             self.assertEqual(result["pages"][1]["tables"], [])
             self.assertTrue(output_path.is_file())
 
+    def test_rejects_extraction_counts_that_disagree_with_page_contents(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            figure_path = temp / "figures.json"
+            table_path = temp / "tables.json"
+
+            cases = (
+                (
+                    "page image_count",
+                    {
+                        "filename": "paper.pdf",
+                        "total_pages": 1,
+                        "total_images": 0,
+                        "pages": [{
+                            "page_number": 1,
+                            "image_count": 1,
+                            "images": [],
+                        }],
+                    },
+                    {
+                        "filename": "paper.pdf",
+                        "total_pages": 1,
+                        "total_tables": 0,
+                        "pages": [],
+                    },
+                    "image_count value",
+                ),
+                (
+                    "total images",
+                    {
+                        "filename": "paper.pdf",
+                        "total_pages": 1,
+                        "total_images": 1,
+                        "pages": [{
+                            "page_number": 1,
+                            "image_count": 0,
+                            "images": [],
+                        }],
+                    },
+                    {
+                        "filename": "paper.pdf",
+                        "total_pages": 1,
+                        "total_tables": 0,
+                        "pages": [],
+                    },
+                    "total_images value",
+                ),
+                (
+                    "table count",
+                    {
+                        "filename": "paper.pdf",
+                        "total_pages": 1,
+                        "total_images": 0,
+                        "pages": [],
+                    },
+                    {
+                        "filename": "paper.pdf",
+                        "total_pages": 1,
+                        "total_tables": 1,
+                        "pages": [{
+                            "page_number": 1,
+                            "table_count": 0,
+                            "tables": [],
+                        }],
+                    },
+                    "total_tables value",
+                ),
+            )
+
+            for name, figure_data, table_data, expected_error in cases:
+                with self.subTest(name=name):
+                    figure_path.write_text(
+                        json.dumps(figure_data),
+                        encoding="utf-8",
+                    )
+                    table_path.write_text(
+                        json.dumps(table_data),
+                        encoding="utf-8",
+                    )
+
+                    with self.assertRaisesRegex(ValueError, expected_error):
+                        analyze_multimodal_data(figure_path, table_path)
+
 
 if __name__ == "__main__":
     unittest.main()

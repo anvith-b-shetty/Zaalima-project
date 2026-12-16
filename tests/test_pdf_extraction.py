@@ -31,6 +31,25 @@ class PdfExtractionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extract_pdf_text(corrupt)
 
+    def test_encrypted_pdf_is_rejected_with_clear_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pdf_path = Path(temp_dir) / "encrypted.pdf"
+            document = pymupdf.open()
+            document.new_page().insert_text((72, 72), "Protected content")
+            document.save(
+                pdf_path,
+                encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                owner_pw="owner",
+                user_pw="user",
+            )
+            document.close()
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "Encrypted PDF is not supported",
+            ):
+                extract_pdf_text(pdf_path)
+
     def test_blank_pdf_has_empty_page(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             pdf_path = Path(temp_dir) / "blank.pdf"

@@ -27,6 +27,8 @@ def extract_pdf_text(pdf_path):
 
     try:
         with pymupdf.open(pdf_path) as document:
+            if document.needs_pass:
+                raise ValueError(f"Encrypted PDF is not supported: {pdf_path}")
 
             extracted_data["metadata"] = document.metadata
             extracted_data["total_pages"] = len(document)
