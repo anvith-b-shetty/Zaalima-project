@@ -38,3 +38,8 @@ experiments/results/
 
 # Runtime execution database
 data/execution_results.db
+
+# Locally generated multimodal test fixtures
+sample_with_tables.pdf
+sample_with_images.pdf
+combined_scientific_test.pdf
