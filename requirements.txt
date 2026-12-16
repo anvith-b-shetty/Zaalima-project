@@ -1,4 +1,4 @@
-﻿# AI and workflow orchestration
+# AI and workflow orchestration
 langgraph==1.2.22
 ollama==0.6.3
 
@@ -12,3 +12,9 @@ pytest==9.2.0
 
 # PDF, figure, and table extraction
 PyMuPDF>=2.2
+
+# Dashboard and reporting
+streamlit
+plotly
+pandas
+requests
