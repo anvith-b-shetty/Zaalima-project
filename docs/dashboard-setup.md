@@ -76,3 +76,11 @@ pytest -v
    - Experiment history table with status/domain filtering and run selector.
    - LaTeX abstract previewer with `.tex` download capability.
    - Interactive pipeline simulator to demonstrate live step additions.
+
+---
+
+## Features Implemented in Weeks 2–4
+
+- **Week 2**: Experiment history search/comparison/CSV-JSON export, 5-stage workflow DAG & latency chart, Execution Logs console, Literature Matrix Table, and `AgentMonitorClient` + Docker Sandbox Tester.
+- **Week 3**: Research Paper Upload/Details/Preview/Extraction (`paper_parser.py`, `research_paper_view.py`), `ContextWindowManager` sliding-window compaction (`context_memory_view.py`), and Multimodal VLM & Statistical Critic telemetry (`multimodal_critic_view.py`).
+- **Week 4**: `ResearchSynthesisEngine` (NeurIPS/ICML/IEEE LaTeX, BibTeX, Markdown reports), `EndToEndDiscoveryRunner`, `EvaluationEngine` holdout paper benchmarking (`evaluation_view.py`), and `docs/final-project-report.md`.
