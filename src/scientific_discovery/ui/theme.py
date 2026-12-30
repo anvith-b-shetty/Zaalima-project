@@ -230,6 +230,25 @@ pre code {
     font-size: 0.85rem !important;
     border-radius: 8px !important;
 }
+
+@media (max-width: 768px) {
+    .hero-banner {
+        padding: 18px 16px;
+    }
+    .hero-title {
+        font-size: 1.35rem;
+    }
+    .stTabs [data-baseweb="tab"] {
+        padding: 7px 10px;
+        font-size: 0.8rem;
+    }
+}
+
+@media print {
+    section[data-testid="stSidebar"] {
+        display: none !important;
+    }
+}
 </style>
 """
 
