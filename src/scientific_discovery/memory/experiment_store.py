@@ -184,6 +184,22 @@ class ExperimentMemoryStore:
             return None
         return next((p for p in exp.uploaded_papers if p.paper_id == paper_id), None)
 
+    def search_uploaded_papers(self, experiment_id: str, query: str) -> list[UploadedPaper]:
+        """Filter uploaded papers on an experiment by title, filename, author, or tag."""
+        exp = self.get_experiment(experiment_id)
+        if not exp:
+            return []
+        q = query.strip().lower()
+        if not q:
+            return list(exp.uploaded_papers)
+        return [
+            p for p in exp.uploaded_papers
+            if q in p.title.lower()
+            or q in p.filename.lower()
+            or any(q in a.lower() for a in p.authors)
+            or any(q in t.lower() for t in p.tags)
+        ]
+
     def delete_uploaded_paper(self, experiment_id: str, paper_id: str) -> bool:
         """Delete an uploaded paper from an experiment."""
         exp = self.get_experiment(experiment_id)
