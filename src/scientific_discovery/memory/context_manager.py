@@ -239,6 +239,12 @@ class ContextWindowManager:
             )
         return prompt_msgs
 
+    def clear_unpinned(self) -> int:
+        """Remove all unpinned sliding-window messages while preserving pinned anchors."""
+        before = len(self.messages)
+        self.messages = [m for m in self.messages if m.pinned]
+        return before - len(self.messages)
+
     def to_state(self) -> ContextMemoryState:
         """Serialize current manager state into a ContextMemoryState model."""
         util = self.get_utilization()
