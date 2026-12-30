@@ -21,10 +21,12 @@ import streamlit as st
 from src.scientific_discovery.memory.agent_monitor import AgentMonitorClient
 from src.scientific_discovery.memory.experiment_store import ExperimentMemoryStore
 from src.scientific_discovery.memory.models import Citation, ExperimentRun, TokenCostRecord, WorkflowStep
+from src.scientific_discovery.synthesis.pipeline_runner import EndToEndDiscoveryRunner
 from src.scientific_discovery.ui.components import (
     render_citation_view,
     render_context_memory_view,
     render_cost_view,
+    render_evaluation_view,
     render_execution_logs_view,
     render_history_view,
     render_multimodal_critic_view,
@@ -113,8 +115,17 @@ with st.sidebar:
             st.success(f"Initialized {new_run.experiment_id} successfully!")
             st.rerun()
 
-    # Quick Action: Run Interactive Simulation
-    st.markdown("#### ⚡ Pipeline Simulator")
+    # Quick Action: Run Interactive Simulation or Complete E2E Workflow
+    st.markdown("#### ⚡ Pipeline Orchestrator")
+    if st.button("🚀 Run Complete E2E Workflow", type="primary", width="stretch"):
+        active_exp = store.get_experiment(st.session_state.selected_exp_id)
+        if active_exp:
+            with st.spinner("Running full 5-stage discovery workflow..."):
+                runner = EndToEndDiscoveryRunner(store=store)
+                runner.run_complete_workflow(active_exp.experiment_id, use_sandbox_api=False)
+            st.success("End-to-end discovery workflow completed!")
+            st.rerun()
+
     if st.button("▶️ Trigger Simulated Step", width="stretch"):
         active_exp = store.get_experiment(st.session_state.selected_exp_id)
         if active_exp:
@@ -239,8 +250,8 @@ else:
         unsafe_allow_html=True,
     )
 
-    # 9 Integrated Dashboard Modules (Week 1 - Week 3)
-    tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs(
+    # 10 Integrated Dashboard Modules (Week 1 - Week 4)
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9, tab10 = st.tabs(
         [
             "🤖 Agent Workflow",
             "📄 Research Papers",
@@ -251,6 +262,7 @@ else:
             "💰 Cost & Telemetry",
             "📜 Experiment History",
             "📝 LaTeX Synthesis",
+            "🏆 Evaluation & Final Report",
         ]
     )
 
@@ -282,4 +294,7 @@ else:
             st.rerun()
 
     with tab9:
-        render_synthesis_preview(active_experiment)
+        render_synthesis_preview(active_experiment, store)
+
+    with tab10:
+        render_evaluation_view(active_experiment, store)
