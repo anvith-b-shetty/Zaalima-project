@@ -563,5 +563,29 @@ def test_full_dashboard_integration_pipeline(temp_store):
     )
 
 
+def test_context_clear_unpinned_and_paper_search(temp_store):
+    """Test ContextWindowManager.clear_unpinned and ExperimentMemoryStore.search_uploaded_papers."""
+    mgr = ContextWindowManager(max_tokens=2000)
+    mgr.add_message("system", "Pinned Hypothesis", pinned=True)
+    mgr.add_message("assistant", "Transient log 1", pinned=False)
+    mgr.add_message("assistant", "Transient log 2", pinned=False)
+
+    removed = mgr.clear_unpinned()
+    assert removed == 2
+    assert len(mgr.messages) == 1
+    assert mgr.messages[0].pinned is True
+
+    exp = temp_store.create_experiment(name="Search Papers", hypothesis="Test search")
+    p1 = parse_uploaded_file("crispr_cas9.md", b"# CRISPR Kinetics\nAuthors: Zhang, F.\nResults show p=0.01.")
+    p2 = parse_uploaded_file("kinase_docking.md", b"# EGFR Inhibitor\nAuthors: Smith, A.\nBinding affinity.")
+    temp_store.add_uploaded_paper(exp.experiment_id, p1)
+    temp_store.add_uploaded_paper(exp.experiment_id, p2)
+
+    hits = temp_store.search_uploaded_papers(exp.experiment_id, "CRISPR")
+    assert len(hits) == 1
+    assert hits[0].filename == "crispr_cas9.md"
+
+
+
 
 
