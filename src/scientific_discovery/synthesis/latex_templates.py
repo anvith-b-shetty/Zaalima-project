@@ -101,3 +101,23 @@ def format_results_latex_table(experiment: ExperimentRun) -> str:
         "\\end{tabular}\n"
         "\\end{table}"
     )
+
+
+def validate_latex_braces(tex_source: str) -> bool:
+    """Return True if curly braces in generated LaTeX source are balanced."""
+    depth = 0
+    escaped = False
+    for ch in tex_source:
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
