@@ -13,6 +13,7 @@ from src.scientific_discovery.synthesis import (
     LATEX_TEMPLATES,
     ResearchSynthesisEngine,
 )
+from src.scientific_discovery.synthesis.latex_templates import validate_latex_braces
 
 
 @pytest.fixture
@@ -114,3 +115,24 @@ def test_all_ten_dashboard_modules_importable():
             render_workflow_view,
         )
     )
+
+
+def test_latex_brace_validation_and_batch_evaluation(temp_store):
+    """Test validate_latex_braces and EvaluationEngine.evaluate_batch."""
+    assert validate_latex_braces(r"\begin{abstract}Hello $x^{2}$\end{abstract}") is True
+    assert validate_latex_braces(r"\begin{abstract} {Unbalanced") is False
+
+    e1 = temp_store.create_experiment(name="Batch 1", hypothesis="Significant rate change in genomics.")
+    e2 = temp_store.create_experiment(name="Batch 2", hypothesis="Inhibitor binding suppression.")
+    runner = EndToEndDiscoveryRunner(store=temp_store)
+    c1 = runner.run_complete_workflow(e1.experiment_id)
+    c2 = runner.run_complete_workflow(e2.experiment_id)
+
+    tex = ResearchSynthesisEngine.generate_full_latex_paper(c1)
+    assert validate_latex_braces(tex) is True
+
+    batch = EvaluationEngine.evaluate_batch([c1, c2])
+    assert batch["count"] == 2
+    assert batch["avg_agent_score"] >= 80.0
+    assert batch["avg_parity_percent"] > 80.0
+
