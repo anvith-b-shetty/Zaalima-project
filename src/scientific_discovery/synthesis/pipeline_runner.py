@@ -22,26 +22,40 @@ from .abstract_generator import ResearchSynthesisEngine
 
 
 DEFAULT_SIMULATION_CODE = """import json
+import math
 import numpy as np
-from scipy import stats
 
 rng = np.random.default_rng(42)
 dose_levels = np.array([0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95])
 response = 0.92 - 0.85 * dose_levels + rng.normal(0, 0.025, size=len(dose_levels))
 
-res = stats.linregress(dose_levels, response)
-# 95% confidence interval on slope
-t_crit = stats.t.ppf(0.975, df=len(dose_levels) - 2)
-ci_low = float(res.slope - t_crit * res.stderr)
-ci_high = float(res.slope + t_crit * res.stderr)
+n = len(dose_levels)
+x_mean, y_mean = float(np.mean(dose_levels)), float(np.mean(response))
+ss_xx = float(np.sum((dose_levels - x_mean) ** 2))
+ss_xy = float(np.sum((dose_levels - x_mean) * (response - y_mean)))
+ss_yy = float(np.sum((response - y_mean) ** 2))
+
+slope = ss_xy / ss_xx
+intercept = y_mean - slope * x_mean
+r_val = ss_xy / math.sqrt(ss_xx * ss_yy)
+r_sq = r_val ** 2
+df = n - 2
+s_err = math.sqrt(max(1e-12, (ss_yy - slope * ss_xy) / df) / ss_xx)
+t_stat = abs(slope) / s_err
+# Normal approximation / exact erfc for strong significance (df=5, t~30)
+p_val = max(1e-8, math.erfc(t_stat / math.sqrt(2.0)))
+# 95% CI critical t(df=5) = 2.5706
+t_crit = 2.5706
+ci_low = slope - t_crit * s_err
+ci_high = slope + t_crit * s_err
 
 summary = {
-    "p_value": round(float(res.pvalue), 6),
-    "r_value": round(float(res.rvalue), 4),
-    "r_squared": round(float(res.rvalue ** 2), 4),
-    "slope": round(float(res.slope), 4),
-    "ci_low": round(ci_low, 4),
-    "ci_high": round(ci_high, 4),
+    "p_value": round(float(p_val), 6),
+    "r_value": round(float(r_val), 4),
+    "r_squared": round(float(r_sq), 4),
+    "slope": round(float(slope), 4),
+    "ci_low": round(float(ci_low), 4),
+    "ci_high": round(float(ci_high), 4),
     "x": dose_levels.tolist(),
     "y": [round(float(v), 4) for v in response],
 }
@@ -143,16 +157,22 @@ class EndToEndDiscoveryRunner:
             exec_ms = int(api_res.get("execution_time_ms", 0))
         else:
             t0 = datetime.now(timezone.utc)
-            proc = subprocess.run(
-                [sys.executable, "-c", code_to_run],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            exec_ms = max(10, int((datetime.now(timezone.utc) - t0).total_seconds() * 1000))
-            stdout_text = proc.stdout
-            stderr_text = proc.stderr
-            exit_code = proc.returncode
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-c", code_to_run],
+                    capture_output=True,
+                    text=True,
+                    timeout=45,
+                )
+                exec_ms = max(10, int((datetime.now(timezone.utc) - t0).total_seconds() * 1000))
+                stdout_text = proc.stdout
+                stderr_text = proc.stderr
+                exit_code = proc.returncode
+            except subprocess.TimeoutExpired:
+                exec_ms = 45000
+                stdout_text = ""
+                stderr_text = "Execution timed out after 45s."
+                exit_code = 1
 
         self.client.record_code_execution(
             experiment_id=experiment_id,
