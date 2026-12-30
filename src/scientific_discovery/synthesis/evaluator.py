@@ -159,3 +159,18 @@ class EvaluationEngine:
             "grade": grade,
             "benchmark": benchmark,
         }
+
+    @classmethod
+    def evaluate_batch(cls, experiments: list[ExperimentRun]) -> dict[str, Any]:
+        """Compute aggregate benchmark parity across multiple experiment runs."""
+        if not experiments:
+            return {"count": 0, "avg_agent_score": 0.0, "avg_parity_percent": 0.0, "results": []}
+        results = [cls.evaluate_experiment(e) for e in experiments]
+        avg_score = round(sum(r["overall_agent_score"] for r in results) / len(results), 1)
+        avg_parity = round(sum(r["parity_percent"] for r in results) / len(results), 1)
+        return {
+            "count": len(results),
+            "avg_agent_score": avg_score,
+            "avg_parity_percent": avg_parity,
+            "results": results,
+        }
