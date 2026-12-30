@@ -298,3 +298,11 @@ else:
 
     with tab10:
         render_evaluation_view(active_experiment, store)
+
+    st.markdown(
+        '<div style="margin-top: 28px; padding-top: 14px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.78rem; color: #64748b;">'
+        '<span>🔬 Autonomous Multimodal Scientific Discovery · Supervisor Monitoring Dashboard</span>'
+        '<span>10 Modules Active · Memory & Reporting Engine</span>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
